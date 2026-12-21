@@ -1,0 +1,54 @@
+name: Cronlark Heartbeat
+description: Tell Cronlark when a scheduled workflow starts, succeeds or fails, and get alerted when it doesn't run.
+author: Cronlark
+branding:
+  icon: activity
+  color: blue
+
+inputs:
+  url:
+    description: >-
+      The monitor's Heartbeat URL. Store it as a secret and pass it as
+      `secrets.CRONLARK_HEARTBEAT_URL`. It is never printed.
+    required: true
+  report:
+    description: >-
+      What to report. `auto` (the default) reports start now and the job's result when the job
+      ends. `success`, `start`, `fail` or an exit code from 0 to 255 sends that one report now.
+      A job status (`success`, `failure`, `cancelled`) is accepted too.
+    required: false
+    default: auto
+  start:
+    description: >-
+      In `auto` mode, whether to report start. Set it to `false` when the job can run longer
+      than the monitor's grace period, which also limits how long a started run may take.
+    required: false
+    default: 'true'
+  run-id:
+    description: >-
+      A UUID that ties a start report to its finish when runs can overlap. `auto` mode creates
+      one for the job; set this only when you send the reports in separate steps.
+    required: false
+    default: ''
+  fail-on-error:
+    description: >-
+      Whether the step fails when a result cannot be delivered. A start report that cannot be
+      delivered only warns, whatever this is set to.
+    required: false
+    default: 'true'
+  job-status:
+    description: Leave this unset. It gives the end-of-job step the job's result.
+    required: false
+    default: ${{ job.status }}
+
+outputs:
+  report:
+    description: The report the step sent, `start`, `success` or `fail`.
+  event-id:
+    description: Cronlark's ID for the accepted report, when the step sent a result.
+
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

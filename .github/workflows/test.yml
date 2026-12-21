@@ -1,0 +1,87 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm test
+
+  # Runs the action as a workflow would, against a stand-in API on the runner. The stand-in accepts
+  # the result only if it is the expected one, so the action's own end-of-job step passes exactly
+  # when it sent the right report. Two legs end badly on purpose; the verify job is the real check.
+  end-of-job:
+    name: End of job (${{ matrix.outcome }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { outcome: success, expect: success }
+          - { outcome: failure, expect: fail }
+          - { outcome: timeout, expect: fail }
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.outcome != 'success' }}
+    timeout-minutes: ${{ matrix.outcome == 'timeout' && 1 || 5 }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start the stand-in API
+        env:
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          nohup node scripts/standin.js 8787 "$EXPECT" > "$RUNNER_TEMP/standin.log" 2>&1 &
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            curl --silent --output /dev/null http://127.0.0.1:8787/ && exit 0
+            sleep 0.5
+          done
+          exit 1
+      - name: Report to Cronlark
+        uses: ./
+        with:
+          url: http://127.0.0.1:8787/v1/heartbeat/standin/standin-secret-0123456789
+      - name: Fail on purpose
+        if: matrix.outcome == 'failure'
+        run: exit 1
+      - name: Run past the time limit on purpose
+        if: matrix.outcome == 'timeout'
+        run: sleep 300
+
+  verify:
+    name: End-of-job reports were correct
+    needs: end-of-job
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Read each leg's result and its end-of-job step
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name | startswith("End of job (")) | {name, conclusion, post: ([.steps[] | select(.name == "Post Report to Cronlark") | .conclusion] | first)}]' > legs.json
+          cat legs.json
+          jq --exit-status '
+            length == 3
+            and all(.[]; .post == "success")
+            and (map(select(.name == "End of job (success)"))[0].conclusion == "success")
+            and (map(select(.name == "End of job (failure)"))[0].conclusion == "failure")
+            and (map(select(.name == "End of job (timeout)"))[0].conclusion != "success")
+          ' legs.json

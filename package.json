@@ -1,0 +1,11 @@
+{
+  "name": "cronlark-heartbeat-action",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GitHub Action that reports a job's start and result to a Cronlark monitor.",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test"
+  }
+}
