@@ -26,16 +26,18 @@ jobs:
 
   # Runs the action as a workflow would, against a stand-in API on the runner. The stand-in accepts
   # the result only if it is the expected one, so the action's own end-of-job step passes exactly
-  # when it sent the right report. Two legs end badly on purpose; the verify job is the real check.
+  # when it sent the right report. Some legs end badly on purpose; the verify job is the real check.
+  # A job that runs past its time limit marks the whole run as cancelled, so that leg runs only
+  # when the workflow is started by hand.
   end-of-job:
     name: End of job (${{ matrix.outcome }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { outcome: success, expect: success }
-          - { outcome: failure, expect: fail }
-          - { outcome: timeout, expect: fail }
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"outcome":"success","expect":"success"},{"outcome":"failure","expect":"fail"},{"outcome":"timeout","expect":"fail"}]'
+          || '[{"outcome":"success","expect":"success"},{"outcome":"failure","expect":"fail"}]') }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.outcome != 'success' }}
     timeout-minutes: ${{ matrix.outcome == 'timeout' && 1 || 5 }}
@@ -74,14 +76,15 @@ jobs:
       - name: Read each leg's result and its end-of-job step
         env:
           GH_TOKEN: ${{ github.token }}
+          LEGS: ${{ github.event_name == 'workflow_dispatch' && 3 || 2 }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
             --jq '[.jobs[] | select(.name | startswith("End of job (")) | {name, conclusion, post: ([.steps[] | select(.name == "Post Report to Cronlark") | .conclusion] | first)}]' > legs.json
           cat legs.json
-          jq --exit-status '
-            length == 3
+          jq --exit-status --argjson legs "$LEGS" '
+            length == $legs
             and all(.[]; .post == "success")
             and (map(select(.name == "End of job (success)"))[0].conclusion == "success")
             and (map(select(.name == "End of job (failure)"))[0].conclusion == "failure")
-            and (map(select(.name == "End of job (timeout)"))[0].conclusion != "success")
+            and all(.[] | select(.name == "End of job (timeout)"); .conclusion == "cancelled")
           ' legs.json
